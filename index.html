@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+    <title>智能批量重命名工坊 | 灵活规则·队列可视·顺序可控</title>
+    <!-- Vue 3 & Tailwind & JSZip -->
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <!-- 额外微调样式 -->
+    <style>
+        /* 自定义滚动条及细微过渡 */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #f1f1f1;
+            border-radius: 8px;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 8px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+        .transition-smooth {
+            transition: all 0.2s ease;
+        }
+        .rule-card-hover:hover {
+            border-color: #818cf8;
+            background-color: #f8fafc;
+        }
+        /* 表格内文字省略 */
+        .table-cell-ellipsis {
+            max-width: 240px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        @media (max-width: 768px) {
+            .table-cell-ellipsis {
+                max-width: 140px;
+            }
+        }
+        .btn-transition {
+            transition: transform 0.1s, background 0.2s;
+        }
+        .btn-transition:active {
+            transform: scale(0.96);
+        }
+    </style>
+</head>
+<body class="bg-gradient-to-br from-slate-50 to-gray-100 font-sans antialiased">
+    <div id="app" class="max-w-7xl mx-auto px-4 py-6 md:py-8">
+        <!-- 头部区域 -->
+        <div class="mb-8 text-center md:text-left">
+            <h1 class="text-3xl md:text-4xl font-extrabold bg-clip-text text-transparent bg-gradient-to-r from-indigo-700 to-purple-700 inline-block">📦 批量重命名工坊</h1>
+            <p class="text-gray-500 mt-2 max-w-2xl mx-auto md:mx-0">按队列顺序，自由组合固定字段、智能序号、原文件名，支持序号宽度/起始/公差，灵活控制扩展名，实时预览并一键打包下载。</p>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
+            <!-- 左侧：规则配置区 -->
+            <div class="bg-white/80 backdrop-blur-sm rounded-2xl shadow-xl border border-white/50 overflow-hidden">
+                <div class="bg-gradient-to-r from-indigo-50 to-purple-50 px-6 py-4 border-b border-indigo-100">
+                    <div class="flex items-center gap-2">
+                        <span class="text-2xl">⚙️</span>
+                        <h2 class="text-xl font-bold text-gray-800">命名规则构造器</h2>
+                        <span class="text-xs bg-indigo-200 text-indigo-800 px-2 py-1 rounded-full ml-2">动态组合</span>
+                    </div>
+                    <p class="text-xs text-gray-500 mt-1">支持多个规则块，从上到下依次拼接，序号自动按文件队列顺序计算</p>
+                </div>
+                
+                <div class="p-6 space-y-6">
+                    <!-- 1. 文件队列管理（简易说明 + 上传区） -->
+                    <div class="space-y-3">
+                        <div class="flex items-center justify-between flex-wrap gap-2">
+                            <label class="font-semibold text-gray-700 flex items-center gap-1.5"><span class="text-indigo-500">📂</span> 1. 上传队列文件</label>
+                            <div class="flex gap-2 text-xs">
+                                <button @click="clearAllFiles" class="text-red-500 hover:text-red-700 transition flex items-center gap-1 px-2 py-1 rounded-md bg-red-50"><span>🗑️</span> 清空队列</button>
+                                <button @click="addSampleFiles" class="text-gray-500 hover:text-gray-700 transition flex items-center gap-1 px-2 py-1 rounded-md bg-gray-100"><span>🧪</span> 示例文件</button>
+                            </div>
+                        </div>
+                        <div class="border-2 border-dashed border-indigo-200 rounded-xl p-5 text-center hover:border-indigo-400 transition bg-indigo-50/30 cursor-pointer" @click="triggerFileInput">
+                            <input type="file" ref="fileInputRef" multiple class="hidden" @change="handleFileUpload">
+                            <div class="flex flex-col items-center gap-2">
+                                <span class="text-4xl">📎</span>
+                                <p class="text-sm font-medium text-gray-600">点击或拖拽上传文件 (多选)</p>
+                                <p class="text-xs text-gray-400">文件将按选择顺序成为队列，之后可手动拖动调整顺序</p>
+                                <p class="text-xs bg-white px-3 py-1 rounded-full shadow-sm text-indigo-600">已选 {{ files.length }} 个文件</p>
+                            </div>
+                        </div>
+                        <!-- 提示顺序调整 -->
+                        <div v-if="files.length > 0" class="flex justify-between items-center text-xs text-gray-400 bg-gray-50 p-2 rounded-lg">
+                            <span>✨ 队列顺序决定序号递增次序</span>
+                            <span class="flex gap-1">⬆️ ⬇️ 右侧表格可调序</span>
+                        </div>
+                    </div>
+
+                    <!-- 2. 组合规则列表 (动态块) -->
+                    <div class="space-y-3">
+                        <div class="flex justify-between items-center">
+                            <label class="font-semibold text-gray-700 flex items-center gap-1.5"><span class="text-indigo-500">🧩</span> 2. 命名规则组合</label>
+                            <div class="flex gap-2">
+                                <button @click="addRule('text')" class="text-xs bg-white border border-gray-300 rounded-full px-3 py-1 hover:bg-indigo-50 hover:border-indigo-300 transition">➕ 固定文本</button>
+                                <button @click="addRule('sequence')" class="text-xs bg-white border border-gray-300 rounded-full px-3 py-1 hover:bg-indigo-50 hover:border-indigo-300 transition">🔢 动态序号</button>
+                                <button @click="addRule('original')" class="text-xs bg-white border border-gray-300 rounded-full px-3 py-1 hover:bg-indigo-50 hover:border-indigo-300 transition">📄 原文件名</button>
+                            </div>
+                        </div>
+                        <div class="space-y-2 max-h-[280px] overflow-y-auto pr-1">
+                            <div v-for="(rule, idx) in rules" :key="idx" class="rule-card-hover bg-gray-50/80 border border-gray-200 rounded-xl p-3 transition-smooth">
+                                <div class="flex items-start gap-2 flex-wrap">
+                                    <span class="inline-flex items-center gap-1 text-xs font-mono bg-white px-2 py-1 rounded shadow-sm">
+                                        {{ getRuleIcon(rule.type) }} {{ getRuleTypeName(rule.type) }}
+                                    </span>
+                                    <div class="flex-1 min-w-[120px]">
+                                        <!-- 固定文本 -->
+                                        <input v-if="rule.type === 'text'" v-model="rule.value" type="text" placeholder="例如: 毕业照_" class="w-full border border-gray-300 rounded-lg p-1.5 text-sm focus:ring-1 focus:ring-indigo-300" />
+                                        <!-- 序号规则：起始/公差/宽度 -->
+                                        <div v-if="rule.type === 'sequence'" class="flex flex-wrap gap-2 items-center">
+                                            <div class="flex items-center gap-1 bg-white px-2 py-1 rounded border">
+                                                <span class="text-xs text-gray-500">起始</span>
+                                                <input type="number" v-model.number="rule.start" class="w-16 text-sm border-0 focus:ring-0 p-0 text-center" step="1" />
+                                            </div>
+                                            <div class="flex items-center gap-1 bg-white px-2 py-1 rounded border">
+                                                <span class="text-xs text-gray-500">公差</span>
+                                                <input type="number" v-model.number="rule.step" class="w-16 text-sm border-0 focus:ring-0 p-0 text-center" step="1" min="1" />
+                                            </div>
+                                            <div class="flex items-center gap-1 bg-white px-2 py-1 rounded border">
+                                                <span class="text-xs text-gray-500">宽度</span>
+                                                <input type="number" v-model.number="rule.padding" class="w-16 text-sm border-0 focus:ring-0 p-0 text-center" min="1" max="8" />
+                                            </div>
+                                            <span class="text-[11px] text-gray-400">例: 宽度3 → 001</span>
+                                        </div>
+                                        <div v-if="rule.type === 'original'" class="text-sm text-gray-500 italic">保留原文件名主体部分</div>
+                                    </div>
+                                    <button @click="removeRule(idx)" class="text-red-400 hover:text-red-600 text-lg leading-5 px-2">✕</button>
+                                </div>
+                            </div>
+                            <div v-if="rules.length === 0" class="text-center text-gray-400 text-sm py-3 bg-gray-50 rounded-lg">暂无规则，添加规则后自动生成新文件名</div>
+                        </div>
+                    </div>
+
+                    <!-- 3. 扩展名覆盖设置 -->
+                    <div class="bg-indigo-50/40 rounded-xl p-4 space-y-2">
+                        <div class="flex items-center gap-2">
+                            <span class="text-indigo-600 text-lg">🏷️</span>
+                            <label class="font-semibold text-gray-700">3. 文件类型重命名 (扩展名)</label>
+                        </div>
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <span class="text-gray-500 text-sm">.</span>
+                            <input v-model="customExtension" type="text" placeholder="留空则保持原格式，例如: jpg / png / mp4" class="flex-1 border border-gray-300 rounded-xl p-2 text-sm focus:ring-indigo-300">
+                            <span class="text-xs text-gray-400 bg-white px-2 py-1 rounded-full">不填 = 自动原后缀</span>
+                        </div>
+                        <p class="text-xs text-gray-500">⚠️ 若填写扩展名（无需加点），所有文件将强制转换为该格式；留空则保留各自原本扩展名。</p>
+                    </div>
+
+                    <!-- 下载按钮 + 重置规则 -->
+                    <div class="pt-2 flex flex-col sm:flex-row gap-3">
+                        <button @click="processAndDownload" :disabled="files.length === 0 || isProcessing" 
+                            class="flex-1 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white font-bold py-3 px-4 rounded-xl shadow-md disabled:opacity-50 disabled:cursor-not-allowed transition-all btn-transition flex items-center justify-center gap-2">
+                            <span v-if="!isProcessing">⬇️ 生成 ZIP 并下载</span>
+                            <span v-else><span class="animate-pulse">⏳</span> 打包中...</span>
+                        </button>
+                        <button @click="resetDefaultRules" class="bg-gray-100 hover:bg-gray-200 text-gray-700 font-medium py-3 px-5 rounded-xl shadow-sm transition">⟳ 重置默认规则</button>
+                    </div>
+                    <div class="text-[11px] text-gray-400 text-center border-t pt-3 mt-1">
+                        💡 提示：序号将按文件队列顺序依次应用【起始值 + 索引×公差】，支持多组序号块独立计算。
+                    </div>
+                </div>
+            </div>
+
+            <!-- 右侧：队列预览 + 顺序调整 + 新旧名称 -->
+            <div class="bg-white/80 backdrop-blur-sm rounded-2xl shadow-xl border border-white/50 flex flex-col overflow-hidden">
+                <div class="bg-gradient-to-r from-slate-50 to-gray-50 px-6 py-4 border-b border-gray-200">
+                    <div class="flex justify-between items-center flex-wrap gap-2">
+                        <div class="flex items-center gap-2">
+                            <span class="text-2xl">📋</span>
+                            <h2 class="text-xl font-bold text-gray-800">文件队列 & 实时预览</h2>
+                        </div>
+                        <div class="text-xs bg-gray-200 px-2 py-1 rounded-full">顺序影响序号结果</div>
+                    </div>
+                    <p class="text-xs text-gray-500 mt-1">可上下移动调整队列顺序，重命名结果实时更新，支持移除单个文件。</p>
+                </div>
+                <div class="flex-1 overflow-auto p-4">
+                    <div v-if="files.length === 0" class="flex flex-col items-center justify-center py-16 text-gray-400">
+                        <span class="text-6xl mb-3">🗂️</span>
+                        <p class="text-sm">左侧上传文件后，队列将显示于此</p>
+                        <p class="text-xs mt-1">支持手动排序、实时预览新文件名</p>
+                    </div>
+                    <div v-else class="overflow-x-auto">
+                        <table class="min-w-full text-sm border-collapse">
+                            <thead class="bg-gray-50 sticky top-0 z-10">
+                                <tr class="border-b border-gray-200">
+                                    <th class="text-left py-3 px-3 font-semibold text-gray-600 w-16">#顺序</th>
+                                    <th class="text-left py-3 px-3 font-semibold text-gray-600">原始文件名</th>
+                                    <th class="text-left py-3 px-3 font-semibold text-indigo-700">✨ 重命名后</th>
+                                    <th class="text-center py-3 px-3 font-semibold text-gray-600 w-28">操作</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="(item, idx) in previewData" :key="idx" class="border-b border-gray-100 hover:bg-indigo-50/30 transition">
+                                    <td class="py-3 px-3 font-mono text-indigo-600 font-medium">{{ idx + 1 }}</td>
+                                    <td class="py-3 px-3 text-gray-600 table-cell-ellipsis" :title="item.original">{{ item.original }}</td>
+                                    <td class="py-3 px-3 font-medium text-gray-800 table-cell-ellipsis" :title="item.newName">
+                                        <span class="bg-indigo-50 px-2 py-0.5 rounded text-indigo-800">{{ item.newName }}</span>
+                                    </td>
+                                    <td class="py-3 px-3 text-center">
+                                        <div class="flex items-center justify-center gap-1">
+                                            <button @click="moveFileUp(idx)" :disabled="idx === 0" class="p-1.5 rounded-md hover:bg-gray-200 disabled:opacity-30 transition" title="上移">⬆️</button>
+                                            <button @click="moveFileDown(idx)" :disabled="idx === files.length-1" class="p-1.5 rounded-md hover:bg-gray-200 disabled:opacity-30 transition" title="下移">⬇️</button>
+                                            <button @click="removeSingleFile(idx)" class="p-1.5 rounded-md hover:bg-red-100 text-red-500 transition" title="移除">❌</button>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+                <!-- 辅助信息：当前序号规则范围预览 -->
+                <div v-if="files.length > 0 && hasSeqRule" class="border-t bg-gray-50/70 p-3 text-xs text-gray-500 flex flex-wrap gap-3 justify-between">
+                    <span>🔢 基于当前规则: 首文件序号 = {{ firstSeqPreview }} ，末文件序号 = {{ lastSeqPreview }}</span>
+                    <span>📐 扩展名: {{ customExtension || '保留原格式' }}</span>
+                </div>
+            </div>
+        </div>
+        <!-- 页脚说明 -->
+        <div class="mt-8 text-center text-xs text-gray-400 border-t pt-5">
+            ✨ 动态组合规则 — 固定文本/原文件名可随意搭配，序号块支持独立参数 | 打包时自动处理文件名冲突并保留原始文件内容 | 队列顺序即序号计算顺序
+        </div>
+    </div>
+
+    <script>
+        const { createApp, ref, computed } = Vue;
+
+        createApp({
+            setup() {
+                // 核心数据
+                const files = ref([]);          // 存储原始File对象数组，顺序即队列顺序
+                const rules = ref([
+                    { type: 'text', value: 'File_' },
+                    { type: 'sequence', start: 1, step: 1, padding: 3 }
+                ]);
+                const customExtension = ref('');   // 自定义扩展名(不含点)
+                const isProcessing = ref(false);
+                const fileInputRef = ref(null);
+
+                // ----- 辅助函数 -----
+                // 提取文件名主体和后缀
+                const getFileInfo = (filename) => {
+                    const lastDot = filename.lastIndexOf('.');
+                    if (lastDot === -1 || lastDot === 0) return { name: filename, ext: '' };
+                    return {
+                        name: filename.substring(0, lastDot),
+                        ext: filename.substring(lastDot)
+                    };
+                };
+
+                // 清洗文件名中的非法字符 (Windows/Linux)
+                const sanitizeFileName = (name) => {
+                    return name.replace(/[\\/:*?"<>|]/g, '_').replace(/[\t\n\r]/g, '');
+                };
+
+                // 获取规则图标
+                const getRuleIcon = (type) => {
+                    if (type === 'text') return '📝';
+                    if (type === 'sequence') return '🔢';
+                    return '📄';
+                };
+                const getRuleTypeName = (type) => {
+                    const map = { text: '固定文本', sequence: '动态序号', original: '原文件名' };
+                    return map[type] || '规则';
+                };
+
+                // 添加规则
+                const addRule = (type) => {
+                    if (type === 'text') rules.value.push({ type: 'text', value: '新文本' });
+                    if (type === 'sequence') rules.value.push({ type: 'sequence', start: 1, step: 1, padding: 3 });
+                    if (type === 'original') rules.value.push({ type: 'original' });
+                };
+                const removeRule = (index) => {
+                    rules.value.splice(index, 1);
+                };
+                const resetDefaultRules = () => {
+                    rules.value = [
+                        { type: 'text', value: 'File_' },
+                        { type: 'sequence', start: 1, step: 1, padding: 3 }
+                    ];
+                };
+
+                // 文件队列操作: 上移/下移/删除/清空/追加
+                const moveFileUp = (idx) => {
+                    if (idx <= 0) return;
+                    const newFiles = [...files.value];
+                    [newFiles[idx-1], newFiles[idx]] = [newFiles[idx], newFiles[idx-1]];
+                    files.value = newFiles;
+                };
+                const moveFileDown = (idx) => {
+                    if (idx >= files.value.length-1) return;
+                    const newFiles = [...files.value];
+                    [newFiles[idx+1], newFiles[idx]] = [newFiles[idx], newFiles[idx+1]];
+                    files.value = newFiles;
+                };
+                const removeSingleFile = (idx) => {
+                    files.value.splice(idx, 1);
+                };
+                const clearAllFiles = () => {
+                    if (confirm('确定清空所有队列文件吗？')) files.value = [];
+                };
+                const triggerFileInput = () => {
+                    fileInputRef.value.click();
+                };
+                const handleFileUpload = (event) => {
+                    const selected = Array.from(event.target.files);
+                    if (selected.length) {
+                        // 追加模式 (保持原有队列顺序基础上追加新文件)
+                        files.value = [...files.value, ...selected];
+                    }
+                    event.target.value = ''; // 清空input允许重复上传同一批
+                };
+                // 添加示例文件 (虚拟文本文件，展示效果)
+                const addSampleFiles = () => {
+                    const demoFiles = [
+                        { name: 'IMG_2025_original.png', content: 'demo png content' },
+                        { name: 'vacation_beach.jpg', content: 'jpeg demo' },
+                        { name: 'report_final.pdf', content: 'pdf demo' },
+                        { name: 'notes_meeting.txt', content: 'text file demo' },
+                        { name: 'backup_data.bak', content: 'backup mock' }
+                    ];
+                    const newFileObjs = demoFiles.map((df, idx) => {
+                        const blob = new Blob([df.content + ` 示例文件内容序号${idx}`], { type: 'text/plain' });
+                        return new File([blob], df.name, { type: 'application/octet-stream', lastModified: Date.now() });
+                    });
+                    files.value = [...files.value, ...newFileObjs];
+                };
+
+                // ----- 核心重命名生成器 (实时预览) -----
+                const generateNewName = (fileObj, fileIndex) => {
+                    const fileInfo = getFileInfo(fileObj.name);
+                    let baseName = '';
+                    // 遍历规则组合
+                    for (const rule of rules.value) {
+                        if (rule.type === 'text') {
+                            baseName += (rule.value || '');
+                        } else if (rule.type === 'sequence') {
+                            const start = Number(rule.start) || 0;
+                            const step = Number(rule.step) || 1;
+                            const padding = Number(rule.padding) || 1;
+                            const seqValue = start + (fileIndex * step);
+                            // 补零格式化
+                            const seqStr = String(seqValue).padStart(Math.max(1, padding), '0');
+                            baseName += seqStr;
+                        } else if (rule.type === 'original') {
+                            baseName += fileInfo.name;
+                        }
+                    }
+                    // 兜底空名称
+                    if (!baseName.trim()) baseName = 'unnamed';
+                    baseName = sanitizeFileName(baseName);
+                    
+                    // 处理扩展名
+                    let finalExt = fileInfo.ext;
+                    if (customExtension.value.trim() !== '') {
+                        let extRaw = customExtension.value.trim().replace(/^\./, '');
+                        finalExt = extRaw ? `.${extRaw}` : '';
+                    }
+                    return baseName + finalExt;
+                };
+
+                // 预览数据（包含原始名称/新名称/原文件对象）
+                const previewData = computed(() => {
+                    return files.value.map((file, idx) => {
+                        const newName = generateNewName(file, idx);
+                        return {
+                            original: file.name,
+                            newName: newName,
+                            fileObj: file,
+                            idx: idx
+                        };
+                    });
+                });
+
+                // 判断是否存在序号规则，用于预览提示
+                const hasSeqRule = computed(() => {
+                    return rules.value.some(r => r.type === 'sequence');
+                });
+                // 首尾序号预览
+                const firstSeqPreview = computed(() => {
+                    if (!hasSeqRule.value || files.value.length === 0) return '-';
+                    for (const rule of rules.value) {
+                        if (rule.type === 'sequence') {
+                            const start = Number(rule.start) || 0;
+                            const step = Number(rule.step) || 1;
+                            const padding = Number(rule.padding) || 1;
+                            const firstVal = start;
+                            const lastVal = start + (files.value.length-1) * step;
+                            const fmt = (v) => String(v).padStart(padding, '0');
+                            return `${fmt(firstVal)} ... ${fmt(lastVal)}`;
+                        }
+                    }
+                    return '-';
+                });
+                const lastSeqPreview = computed(() => {
+                    return firstSeqPreview.value; // 复用展示
+                });
+
+                // ---------- 打包下载，处理重名冲突 ----------
+                const processAndDownload = async () => {
+                    if (files.value.length === 0) {
+                        alert('请先上传文件队列');
+                        return;
+                    }
+                    if (rules.value.length === 0) {
+                        alert('至少添加一条命名规则，否则文件名可能为空');
+                        return;
+                    }
+                    isProcessing.value = true;
+                    try {
+                        const zip = new JSZip();
+                        const nameMap = new Map(); // 记录最终生成文件名出现次数
+                        // 构建最终文件列表 (确保新名称唯一)
+                        const renameItems = [];
+                        for (let i = 0; i < files.value.length; i++) {
+                            const rawNewName = generateNewName(files.value[i], i);
+                            let finalUniqueName = rawNewName;
+                            let count = 1;
+                            while (renameItems.some(item => item.finalName === finalUniqueName)) {
+                                const dotIndex = rawNewName.lastIndexOf('.');
+                                if (dotIndex !== -1) {
+                                    const namePart = rawNewName.substring(0, dotIndex);
+                                    const extPart = rawNewName.substring(dotIndex);
+                                    finalUniqueName = `${namePart}_${count}${extPart}`;
+                                } else {
+                                    finalUniqueName = `${rawNewName}_${count}`;
+                                }
+                                count++;
+                            }
+                            renameItems.push({
+                                fileObj: files.value[i],
+                                finalName: finalUniqueName
+                            });
+                        }
+                        // 加入zip
+                        for (const item of renameItems) {
+                            zip.file(item.finalName, item.fileObj, { binary: true });
+                        }
+                        const zipBlob = await zip.generateAsync({ type: "blob" });
+                        const url = URL.createObjectURL(zipBlob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = `批量重命名_${new Date().toISOString().slice(0,19).replace(/:/g, '-')}.zip`;
+                        document.body.appendChild(a);
+                        a.click();
+                        document.body.removeChild(a);
+                        URL.revokeObjectURL(url);
+                    } catch (err) {
+                        console.error(err);
+                        alert('打包失败: ' + (err.message || '未知错误'));
+                    } finally {
+                        isProcessing.value = false;
+                    }
+                };
+
+                return {
+                    files,
+                    rules,
+                    customExtension,
+                    isProcessing,
+                    previewData,
+                    hasSeqRule,
+                    firstSeqPreview,
+                    lastSeqPreview,
+                    fileInputRef,
+                    // methods
+                    getRuleIcon,
+                    getRuleTypeName,
+                    addRule,
+                    removeRule,
+                    resetDefaultRules,
+                    moveFileUp,
+                    moveFileDown,
+                    removeSingleFile,
+                    clearAllFiles,
+                    triggerFileInput,
+                    handleFileUpload,
+                    addSampleFiles,
+                    processAndDownload
+                };
+            }
+        }).mount('#app');
+    </script>
+</body>
+</html>
